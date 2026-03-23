@@ -13,7 +13,8 @@ Requirements:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable, cast
+import importlib
 
 from harbor.llms.base import (
     BaseLLM,
@@ -25,21 +26,47 @@ from harbor.models.metric import UsageInfo
 from harbor.utils.logger import logger
 
 # Tinker is an optional dependency
+TINKER_AVAILABLE = False
+_tinker: Any = None
+
+# Use placeholders for optional dependency APIs so static analysis is happy.
+get_recommended_renderer_name: Callable[[str], str]
+get_renderer: Callable[[str, Any], Any]
+get_tokenizer: Callable[[str], Any]
+Renderer: Any
+
+# Default fallback functions (never used unless packages are missing and constructor is called).
+def _missing_tinker_dependency(*args: Any, **kwargs: Any) -> Any:
+    raise ImportError(
+        "TinkerLLM requires the 'tinker' and 'tinker-cookbook' packages. "
+        "Install them with: uv pip install harbor[tinker]"
+    )
+
+get_recommended_renderer_name = _missing_tinker_dependency
+get_renderer = _missing_tinker_dependency
+get_tokenizer = _missing_tinker_dependency
+Renderer = Any
+
 try:
-    import tinker
-    from tinker_cookbook.model_info import get_recommended_renderer_name
-    from tinker_cookbook.renderers import Renderer, get_renderer
-    from tinker_cookbook.tokenizer_utils import get_tokenizer
+    _tinker = cast(Any, importlib.import_module("tinker"))
+    from tinker_cookbook.model_info import get_recommended_renderer_name  # type: ignore[import]
+    from tinker_cookbook.renderers import Renderer, get_renderer  # type: ignore[import]
+    from tinker_cookbook.tokenizer_utils import get_tokenizer  # type: ignore[import]
 
     TINKER_AVAILABLE = True
-except ImportError:
-    TINKER_AVAILABLE = False
+except (ImportError, ModuleNotFoundError):
+    _tinker = None
+
+# Force tinker variable to Any so attribute access checks are skipped.
+tinker: Any = cast(Any, _tinker)
 
 if TYPE_CHECKING:
-    import tinker
-    from tinker_cookbook.model_info import get_recommended_renderer_name
-    from tinker_cookbook.renderers import Renderer, get_renderer
-    from tinker_cookbook.tokenizer_utils import get_tokenizer
+    # These imports are optional; only used for type hints in checkers where package exists.
+    from tinker_cookbook.model_info import get_recommended_renderer_name  # type: ignore[import]
+    from tinker_cookbook.renderers import Renderer, get_renderer  # type: ignore[import]
+    from tinker_cookbook.tokenizer_utils import get_tokenizer  # type: ignore[import]
+
+    tinker = Any
 
 DEFAULT_CONTEXT_LIMIT = 32000
 DEFAULT_OUTPUT_LIMIT = 8192
@@ -122,8 +149,8 @@ class TinkerLLM(BaseLLM):
         self._renderer: Renderer = get_renderer(self._renderer_name, tokenizer)
 
         # Lazily initialized clients
-        self._service_client: tinker.ServiceClient | None = None
-        self._sampling_client: tinker.SamplingClient | None = None
+        self._service_client: Any | None = None
+        self._sampling_client: Any | None = None
         self._logger.info(
             f"TinkerLLM initialized with model={model_name}, "
             f"renderer={self._renderer_name}, "
@@ -131,13 +158,14 @@ class TinkerLLM(BaseLLM):
             f"collect_rollout_details={collect_rollout_details}"
         )
 
-    async def _ensure_client(self) -> tinker.SamplingClient:
+    async def _ensure_client(self) -> Any:
         """Ensure the Tinker sampling client is initialized."""
         if self._sampling_client is not None:
             return self._sampling_client
 
         self._logger.debug("Initializing Tinker service client...")
-        self._service_client = tinker.ServiceClient()
+        tinker_client = cast(Any, tinker)
+        self._service_client = tinker_client.ServiceClient()
         if self._model_path:
             self._logger.info(
                 f"Creating sampling client from saved weights: {self._model_path}"
@@ -206,7 +234,8 @@ class TinkerLLM(BaseLLM):
         stop_sequences = self._renderer.get_stop_sequences()
 
         # Build sampling parameters
-        sampling_params = tinker.SamplingParams(
+        tinker_client = cast(Any, tinker)
+        sampling_params = tinker_client.SamplingParams(
             max_tokens=self._max_tokens,
             temperature=self._temperature,
             stop=stop_sequences,
