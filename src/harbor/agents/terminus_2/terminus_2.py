@@ -1869,12 +1869,25 @@ so ask everything you need to know."""
         )
 
         # After dumping the trajectory till the summarization stage, reset trajectory by
-        # converting from chat messages (excluding the last response which will be added
-        # by the normal agent loop flow). Mark all these steps as copied context since they
-        # were already present in the previous trajectory segment.
+        # converting from chat messages (excluding the last response). Mark all these
+        # steps as copied context since they were already present in the previous
+        # trajectory segment.
         if self._chat:
             self._trajectory_steps = self._convert_chat_messages_to_steps(
                 self._chat.messages[:-1], mark_as_copied=True
+            )
+
+        # Add the handoff prompt as the first user step in the continuation trajectory.
+        # This ensures linear_history mode retains the transition point where summarization
+        # has handed control back to the main agent.
+        if handoff_prompt:
+            self._trajectory_steps.append(
+                Step(
+                    step_id=len(self._trajectory_steps) + 1,
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    source="user",
+                    message=handoff_prompt,
+                )
             )
 
     def _dump_trajectory_with_continuation_index(self, continuation_index: int) -> None:

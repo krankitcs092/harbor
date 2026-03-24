@@ -99,3 +99,43 @@ class TestMcpPromptInjection:
 
         assert result.startswith(instruction)
         assert "MCP Servers:" in result
+
+    def test_split_trajectory_on_summarization_adds_handoff_user_step(self, tmp_path):
+        from harbor.agents.terminus_2.terminus_2 import Terminus2, Step
+
+        agent_dir = tmp_path / "agent"
+        agent_dir.mkdir(parents=True, exist_ok=True)
+
+        from harbor.models.agent.context import AgentContext
+
+        t2 = Terminus2(logs_dir=agent_dir, model_name="test-model", trajectory_config={"linear_history": True})
+        t2._linear_history = True
+        t2._summarization_count = 1
+        t2._session_id = "session-id"
+        t2._context = AgentContext()
+
+        # Simulate pre-summarization trajectory
+        t2._trajectory_steps = [
+            Step(step_id=1, timestamp="2026-01-01T00:00:00Z", source="system", message="init"),
+            Step(step_id=2, timestamp="2026-01-01T00:00:01Z", source="agent", message="do something"),
+        ]
+
+        class DummyChat:
+            def __init__(self):
+                self.messages = [
+                    {"role": "system", "content": "system"},
+                    {"role": "user", "content": "question_prompt"},
+                    {"role": "assistant", "content": "model_questions"},
+                ]
+
+        t2._chat = DummyChat()
+
+        t2._split_trajectory_on_summarization("Here are the answers.")
+
+        # main trajectory should exist as a dump from prior segment
+        main_path = agent_dir / "trajectory.json"
+        assert main_path.exists(), "Main trajectory file should be created on summarization split"
+
+        # continuation trajectory should contain handoff prompt as user entry
+        assert t2._trajectory_steps[-1].source == "user"
+        assert "Here are the answers" in t2._trajectory_steps[-1].message
